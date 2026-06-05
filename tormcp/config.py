@@ -52,6 +52,7 @@ class TorMCPConfig:
     # Behavior
     headless: bool = False  # ALWAYS visible so user can watch
     auto_highlight: bool = True
+    highlight_enabled: bool = True  # toggled by set_highlight tool
     auto_snapshot_on_navigate: bool = True
     max_snapshot_chars: int = 20_000
     viewport_width: int = 1280

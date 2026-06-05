@@ -163,11 +163,27 @@ class TorBrowser:
 
     async def apply_highlighter(self) -> int:
         """Inject the highlighter JS. Returns element count."""
+        if not self.config.highlight_enabled:
+            # Clear any existing highlights and bail
+            await self.page.evaluate(
+                """() => {
+                    document.querySelectorAll('.tormcp-highlight').forEach(el => {
+                        el.classList.remove('tormcp-highlight');
+                        el.removeAttribute('data-tormcp-id');
+                    });
+                    document.querySelectorAll('.tormcp-badge, .tormcp-tooltip').forEach(el => el.remove());
+                    if (window.__tormcp_observer) { try { window.__tormcp_observer.disconnect(); } catch(e){} }
+                }"""
+            )
+            return 0
         js = get_highlighter_js()
         result = await self.page.evaluate(js)
         if isinstance(result, dict):
             return int(result.get("count", 0))
         return 0
+
+    def set_highlight_enabled(self, enabled: bool) -> None:
+        self.config.highlight_enabled = enabled
 
     async def close(self) -> None:
         async with self._lock:

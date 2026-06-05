@@ -472,6 +472,471 @@ async def rehighlight() -> str:
     return _ok({"count": count})
 
 
+# ─────────────────────────── content extraction ───────────────────────────
+
+
+@mcp.tool()
+async def extract_links(text_filter: Optional[str] = None) -> str:
+    """
+    Get all links on the current page as structured data.
+    If text_filter is given, only return links whose text or href contains it (case-insensitive).
+    """
+    b = await _get_browser()
+    try:
+        links = await b.page.evaluate(
+            """(filter) => {
+                const out = [];
+                document.querySelectorAll('a[href]').forEach(a => {
+                    const text = (a.innerText || a.getAttribute('aria-label') || '').trim();
+                    const href = a.href;
+                    if (filter) {
+                        const f = filter.toLowerCase();
+                        if (!text.toLowerCase().includes(f) && !href.toLowerCase().includes(f)) return;
+                    }
+                    out.push({text: text.slice(0, 200), href, rel: a.rel || null, target: a.target || null});
+                });
+                return out;
+            }""",
+            text_filter or "",
+        )
+    except Exception as e:
+        return _err(f"extract_links failed: {e}")
+    return _ok({"count": len(links), "links": links})
+
+
+@mcp.tool()
+async def extract_images() -> str:
+    """Get all images on the current page as structured data."""
+    b = await _get_browser()
+    try:
+        imgs = await b.page.evaluate(
+            """() => {
+                const out = [];
+                document.querySelectorAll('img').forEach(img => {
+                    const r = img.getBoundingClientRect();
+                    out.push({
+                        src: img.src || null,
+                        alt: img.alt || null,
+                        title: img.title || null,
+                        width: r.width || img.naturalWidth,
+                        height: r.height || img.naturalHeight,
+                        visible: r.width > 0 && r.height > 0,
+                    });
+                });
+                return out;
+            }"""
+        )
+    except Exception as e:
+        return _err(f"extract_images failed: {e}")
+    return _ok({"count": len(imgs), "images": imgs})
+
+
+@mcp.tool()
+async def extract_headings() -> str:
+    """Get all h1-h6 headings with their text content, in document order."""
+    b = await _get_browser()
+    try:
+        hs = await b.page.evaluate(
+            """() => {
+                const out = [];
+                document.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach(h => {
+                    out.push({level: parseInt(h.tagName.slice(1)), text: (h.innerText || '').trim().slice(0, 300)});
+                });
+                return out;
+            }"""
+        )
+    except Exception as e:
+        return _err(f"extract_headings failed: {e}")
+    return _ok({"count": len(hs), "headings": hs})
+
+
+@mcp.tool()
+async def get_metadata() -> str:
+    """
+    Get page metadata: title, meta description, OpenGraph tags, Twitter card,
+    canonical link, favicon, lang, charset.
+    """
+    b = await _get_browser()
+    try:
+        meta = await b.page.evaluate(
+            """() => {
+                const get = (sel, attr) => {
+                    const el = document.querySelector(sel);
+                    return el ? (attr ? el.getAttribute(attr) : el.content) : null;
+                };
+                const og = {};
+                document.querySelectorAll('meta[property^="og:"]').forEach(m => {
+                    og[m.getAttribute('property').slice(3)] = m.getAttribute('content');
+                });
+                const tw = {};
+                document.querySelectorAll('meta[name^="twitter:"]').forEach(m => {
+                    tw[m.getAttribute('name').slice(8)] = m.getAttribute('content');
+                });
+                const canonical = document.querySelector('link[rel="canonical"]');
+                const icon = document.querySelector('link[rel*="icon"]');
+                return {
+                    title: document.title,
+                    description: get('meta[name="description"]', 'content'),
+                    keywords: get('meta[name="keywords"]', 'content'),
+                    author: get('meta[name="author"]', 'content'),
+                    lang: document.documentElement.lang || null,
+                    charset: document.characterSet,
+                    canonical: canonical ? canonical.href : null,
+                    favicon: icon ? icon.href : null,
+                    og, twitter: tw,
+                };
+            }"""
+        )
+    except Exception as e:
+        return _err(f"get_metadata failed: {e}")
+    return _ok(meta)
+
+
+@mcp.tool()
+async def find_text(text: str) -> str:
+    """
+    Find elements containing the given text. Returns their tormcp IDs and kinds.
+    Useful when you know the text but not the element ID.
+    """
+    b = await _get_browser()
+    try:
+        matches = await b.page.evaluate(
+            """(needle) => {
+                const out = [];
+                const lower = needle.toLowerCase();
+                document.querySelectorAll('[data-tormcp-id]').forEach(el => {
+                    const t = (el.innerText || el.value || el.placeholder || '').toLowerCase();
+                    if (t.includes(lower)) {
+                        out.push({id: parseInt(el.dataset.tormcpId), tag: el.tagName.toLowerCase(), text: (el.innerText || el.value || '').trim().slice(0, 120)});
+                    }
+                });
+                return out;
+            }""",
+            text,
+        )
+    except Exception as e:
+        return _err(f"find_text failed: {e}")
+    return _ok({"count": len(matches), "matches": matches})
+
+
+@mcp.tool()
+async def find_links_with(text: str) -> str:
+    """
+    Find links whose text or href contains the given substring (case-insensitive).
+    Returns link data + tormcp ID of the anchor when available.
+    """
+    b = await _get_browser()
+    try:
+        matches = await b.page.evaluate(
+            """(needle) => {
+                const out = [];
+                const lower = needle.toLowerCase();
+                document.querySelectorAll('a[href]').forEach(a => {
+                    const t = (a.innerText || a.getAttribute('aria-label') || '').toLowerCase();
+                    if (t.includes(lower) || a.href.toLowerCase().includes(lower)) {
+                        out.push({
+                            id: a.dataset.tormcpId ? parseInt(a.dataset.tormcpId) : null,
+                            text: (a.innerText || '').trim().slice(0, 200),
+                            href: a.href,
+                        });
+                    }
+                });
+                return out;
+            }""",
+            text,
+        )
+    except Exception as e:
+        return _err(f"find_links_with failed: {e}")
+    return _ok({"count": len(matches), "matches": matches})
+
+
+# ─────────────────────────── element inspection ───────────────────────────
+
+
+@mcp.tool()
+async def get_element_text(element_id: int) -> str:
+    """Get the cleaned text content of a specific element."""
+    b = await _get_browser()
+    try:
+        text = await b.page.evaluate(
+            f"() => document.querySelector('[data-tormcp-id=\"{element_id}\"]')?.innerText?.trim() || ''"
+        )
+    except Exception as e:
+        return _err(f"get_element_text failed: {e}")
+    return _ok({"id": element_id, "text": text})
+
+
+@mcp.tool()
+async def get_element_html(element_id: int) -> str:
+    """Get the inner HTML of a specific element (for debugging structure)."""
+    b = await _get_browser()
+    try:
+        html = await b.page.evaluate(
+            f"() => document.querySelector('[data-tormcp-id=\"{element_id}\"]')?.innerHTML || ''"
+        )
+    except Exception as e:
+        return _err(f"get_element_html failed: {e}")
+    return _ok({"id": element_id, "html": html[:50_000]})
+
+
+@mcp.tool()
+async def get_element_attrs(element_id: int) -> str:
+    """Get all attributes of a specific element as a dict."""
+    b = await _get_browser()
+    try:
+        attrs = await b.page.evaluate(
+            f"""() => {{
+                const el = document.querySelector('[data-tormcp-id="{element_id}"]');
+                if (!el) return null;
+                const out = {{}};
+                for (const a of el.attributes) out[a.name] = a.value;
+                out._tag = el.tagName.toLowerCase();
+                out._id = el.id || null;
+                out._className = el.className || null;
+                return out;
+            }}"""
+        )
+    except Exception as e:
+        return _err(f"get_element_attrs failed: {e}")
+    if attrs is None:
+        return _err(f"no element with id {element_id}")
+    return _ok(attrs)
+
+
+@mcp.tool()
+async def get_computed_style(element_id: int, property: Optional[str] = None) -> str:
+    """
+    Get the computed CSS style of an element. If `property` is given, returns just that
+    one (e.g. 'color', 'background-color', 'font-family'). Otherwise returns a curated set
+    of design-relevant properties.
+    """
+    b = await _get_browser()
+    curated = [
+        "display", "visibility", "position",
+        "color", "background-color", "background-image",
+        "font-family", "font-size", "font-weight", "line-height",
+        "padding", "margin", "border", "border-radius",
+        "width", "height", "max-width", "min-height",
+        "opacity", "transform", "transition", "animation",
+        "box-shadow", "text-align", "text-decoration",
+    ]
+    try:
+        style = await b.page.evaluate(
+            f"""(props) => {{
+                const el = document.querySelector('[data-tormcp-id="{element_id}"]');
+                if (!el) return null;
+                const cs = window.getComputedStyle(el);
+                const out = {{}};
+                for (const p of props) out[p] = cs.getPropertyValue(p);
+                return out;
+            }}""",
+            [property] if property else curated,
+        )
+    except Exception as e:
+        return _err(f"get_computed_style failed: {e}")
+    if style is None:
+        return _err(f"no element with id {element_id}")
+    return _ok({"id": element_id, "style": style})
+
+
+# ─────────────────────────── element screenshot & highlighter control ───────────────────────────
+
+
+@mcp.tool()
+async def screenshot_element(element_id: int, path: Optional[str] = None) -> str:
+    """Take a screenshot of a single element (not the full page)."""
+    b = await _get_browser()
+    if path is None:
+        out = b.config.screenshot_dir / f"element_{element_id}_{int(asyncio.get_event_loop().time() * 1000)}.png"
+    else:
+        out = Path(path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        await b.page.locator(f'[data-tormcp-id="{element_id}"]').screenshot(path=str(out), timeout=b.config.action_timeout_ms)
+    except Exception as e:
+        return _err(f"screenshot_element failed: {e}")
+    return _ok({"saved": str(out), "element": element_id})
+
+
+@mcp.tool()
+async def set_highlight(enabled: bool) -> str:
+    """
+    Toggle the live element highlighter. When disabled, all badges/outlines are
+    removed and won't re-appear on navigation. Useful for clean screenshots.
+    """
+    b = await _get_browser()
+    b.set_highlight_enabled(enabled)
+    count = await b.apply_highlighter()
+    return _ok({"highlight_enabled": enabled, "elements_visible": count})
+
+
+# ─────────────────────────── viewport & scroll ───────────────────────────
+
+
+@mcp.tool()
+async def set_viewport(width: int, height: int) -> str:
+    """
+    Resize the browser viewport (in CSS pixels). Useful for responsive/mobile testing.
+    Page content will reflow but won't auto-reload.
+    """
+    b = await _get_browser()
+    try:
+        await b.page.set_viewport_size({"width": int(width), "height": int(height)})
+    except Exception as e:
+        return _err(f"set_viewport failed: {e}")
+    return _ok({"width": width, "height": height})
+
+
+@mcp.tool()
+async def scroll_to(percent: int) -> str:
+    """Scroll the page to a given percentage of its total height (0..100)."""
+    b = await _get_browser()
+    if percent < 0 or percent > 100:
+        return _err("percent must be 0..100")
+    await b.page.evaluate(
+        f"window.scrollTo({{top: (document.documentElement.scrollHeight - window.innerHeight) * {percent / 100}, behavior: 'auto'}})"
+    )
+    await b.apply_highlighter()
+    return _ok({"scrolled_to": f"{percent}%" })
+
+
+@mcp.tool()
+async def scroll_to_top() -> str:
+    """Scroll to the top of the page."""
+    b = await _get_browser()
+    await b.page.evaluate("window.scrollTo(0, 0)")
+    return _ok({"scrolled_to": "top"})
+
+
+@mcp.tool()
+async def scroll_to_bottom() -> str:
+    """Scroll to the bottom of the page."""
+    b = await _get_browser()
+    await b.page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+    return _ok({"scrolled_to": "bottom"})
+
+
+@mcp.tool()
+async def dismiss_cookie_banner() -> str:
+    """
+    Try to find and click a cookie-consent / GDPR banner accept button.
+    Tries a bunch of common patterns (OneTrust, Cookiebot, CookieConsent, generic).
+    Returns which pattern matched (or that nothing was found).
+    """
+    b = await _get_browser()
+    tried = []
+    # Common selectors in priority order
+    selectors = [
+        'button:has-text("Accept all")',
+        'button:has-text("Accept All")',
+        'button:has-text("Accept")',
+        'button:has-text("I agree")',
+        'button:has-text("I Accept")',
+        'button:has-text("Allow all")',
+        'button:has-text("Allow All")',
+        'button:has-text("OK")',
+        'button:has-text("Got it")',
+        'button[aria-label*="Accept" i]',
+        'button[title*="Accept" i]',
+        'a:has-text("Accept")',
+        '#onetrust-accept-btn-handler',
+        '.onetrust-close-btn-handler',
+        '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll',
+        '#CybotCookiebotDialogBodyButtonAccept',
+        '.cc-allow', '.cc-dismiss', '.cc-accept',
+        '[data-testid="cookie-accept"]',
+        '[data-action="accept"]',
+        'button.js-cookie-consent-accept',
+        'button.cookie-accept',
+        '#cookie-accept', '#accept-cookies',
+    ]
+    for sel in selectors:
+        tried.append(sel)
+        try:
+            loc = b.page.locator(sel).first
+            if await loc.count() > 0 and await loc.is_visible():
+                await loc.click(timeout=2000)
+                await b.apply_highlighter()
+                return _ok({"clicked": sel, "tried": tried})
+        except Exception:
+            continue
+    return _ok({"clicked": None, "tried": tried, "note": "no cookie banner found"})
+
+
+# ─────────────────────────── search & nav helpers ───────────────────────────
+
+
+@mcp.tool()
+async def search(query: str, engine: str = "duckduckgo") -> str:
+    """
+    Quick search shortcut. Goes to the search engine's results page for `query`.
+    Supported engines: duckduckgo (default), google, bing, brave, startpage, kagi, mojeek, yandex, ecosia.
+    Returns a snapshot of the results page.
+    """
+    engines = {
+        "duckduckgo": "https://duckduckgo.com/?q={q}",
+        "google": "https://www.google.com/search?q={q}",
+        "bing": "https://www.bing.com/search?q={q}",
+        "brave": "https://search.brave.com/search?q={q}",
+        "startpage": "https://www.startpage.com/do/search?q={q}",
+        "kagi": "https://kagi.com/search?q={q}",
+        "mojeek": "https://www.mojeek.com/search?q={q}",
+        "yandex": "https://yandex.com/search/?text={q}",
+        "ecosia": "https://www.ecosia.org/search?q={q}",
+    }
+    engine = (engine or "duckduckgo").lower()
+    if engine not in engines:
+        return _err(f"unknown engine '{engine}'. Supported: {', '.join(engines.keys())}")
+    import urllib.parse
+    url = engines[engine].format(q=urllib.parse.quote_plus(query))
+    return await navigate(url)
+
+
+@mcp.tool()
+async def open_in_new_tab(element_id: int) -> str:
+    """Open a link in a new tab (simulates a middle-click or ctrl+click)."""
+    b = await _get_browser()
+    try:
+        async with b._context.expect_page(timeout=b.config.action_timeout_ms) as new_page_info:  # noqa: SLF001
+            await b.page.click(
+                f'[data-tormcp-id="{element_id}"]',
+                modifiers=["Control"],
+            )
+        new_page = await new_page_info.value
+        await new_page.wait_for_load_state("domcontentloaded", timeout=b.config.navigation_timeout_ms)
+    except Exception as e:
+        return _err(f"open_in_new_tab failed: {e}")
+    # Don't switch to the new page — keep current active. Just register it.
+    pages = b._context.pages  # noqa: SLF001
+    return _ok({"opened_in_new_tab": True, "new_tab_url": new_page.url, "total_tabs": len(pages)})
+
+
+@mcp.tool()
+async def wait_for_element(element_id: int, timeout_ms: int = 15_000) -> str:
+    """Wait until an element with the given tormcp-id appears (or timeout)."""
+    b = await _get_browser()
+    try:
+        await b.page.wait_for_selector(
+            f'[data-tormcp-id="{element_id}"]',
+            timeout=timeout_ms,
+        )
+    except Exception as e:
+        return _err(f"wait_for_element {element_id} failed: {e}")
+    return _ok({"appeared": element_id})
+
+
+@mcp.tool()
+async def reload_bypass_cache() -> str:
+    """Reload the current page, bypassing the HTTP cache (hard reload)."""
+    b = await _get_browser()
+    try:
+        await b.page.reload(wait_until="domcontentloaded", bypass_cache=True)
+    except Exception as e:
+        return _err(f"reload_bypass_cache failed: {e}")
+    await b.apply_highlighter()
+    return _ok({"reloaded": True, "url": b.page.url})
+
+
 def main() -> None:
     mcp.run(transport="stdio")
 
