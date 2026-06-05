@@ -20,8 +20,11 @@ async def get_visible_text(page, max_chars: int = 20_000) -> str:
                 if (node.nodeType === Node.TEXT_NODE) {
                     return node.textContent.trim();
                 }
+                if (node.nodeType !== Node.ELEMENT_NODE) {
+                    return '';
+                }
                 const cs = window.getComputedStyle(node);
-                if (cs.display === 'none' || cs.visibility === 'hidden') return '';
+                if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return '';
                 let out = '';
                 for (const child of node.childNodes) {
                     out += ' ' + visibleText(child);

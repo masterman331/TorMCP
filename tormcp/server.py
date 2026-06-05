@@ -173,18 +173,38 @@ async def click(element_id: int, button: str = "left") -> str:
     """
     b = await _get_browser()
     try:
-        await b.page.click(
-            f'[data-tormcp-id="{element_id}"]',
-            timeout=b.config.action_timeout_ms,
-            button=button,
-        )
-    except Exception as e:
-        return _err(f"click on element {element_id} failed: {e}")
-    # Small wait for any client-side changes
-    await b.page.wait_for_timeout(300)
-    await b.apply_highlighter()
+        async with b.page.expect_navigation(wait_until="domcontentloaded", timeout=b.config.action_timeout_ms):
+            await b.page.click(
+                f'[data-tormcp-id="{element_id}"]',
+                button=button,
+            )
+    except Exception as nav_exc:
+        # Non-navigation clicks (e.g. dropdowns, SPA tab switches) won't trigger
+        # expect_navigation. Fall back to a small wait + highlighter.
+        try:
+            await b.page.wait_for_timeout(400)
+        except Exception:
+            pass
+        if "element" in str(nav_exc).lower() or "timeout" in str(nav_exc).lower():
+            # Try without expect_navigation — element may have been a SPA control
+            try:
+                await b.page.click(
+                    f'[data-tormcp-id="{element_id}"]',
+                    button=button,
+                    timeout=b.config.action_timeout_ms,
+                )
+                await b.page.wait_for_timeout(400)
+            except Exception as e:
+                return _err(f"click on element {element_id} failed: {e}")
+        else:
+            return _err(f"click on element {element_id} failed: {nav_exc}")
+    # Apply highlighter and snapshot
+    try:
+        count = await b.apply_highlighter()
+    except Exception:
+        count = 0
     snap = await get_snapshot(b.page, max_chars=b.config.max_snapshot_chars)
-    return _ok({"clicked": element_id, "snapshot": format_snapshot(snap, include_text=False)})
+    return _ok({"clicked": element_id, "element_count": count, "snapshot": format_snapshot(snap, include_text=False)})
 
 
 @mcp.tool()
