@@ -1,0 +1,12 @@
+{
+  "//": "Drop-in MCP config for opencode. Replace <PATH_TO_TORMCP> with the absolute path where you cloned tormcp.",
+  "//": "Example: C:\\Users\\you\\code\\tormcp   or   /home/you/code/tormcp",
+
+  "mcp": {
+    "tormcp": {
+      "type": "local",
+      "command": ["<PATH_TO_TORMCP>\\run.bat"],
+      "enabled": true
+    }
+  }
+}

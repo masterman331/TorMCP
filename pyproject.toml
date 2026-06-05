@@ -1,0 +1,20 @@
+[project]
+name = "tormcp"
+version = "0.1.0"
+description = "Tor Browser MCP server with live element highlighting for AI agents"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.0.0",
+    "playwright>=1.45.0",
+    "pydantic>=2.0",
+]
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["tormcp*"]
+
+[project.scripts]
+tormcp = "tormcp.__main__:main"
