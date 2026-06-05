@@ -81,6 +81,17 @@ HIGHLIGHTER_JS = r"""
     tabindex: '#8b5cf6',
   };
 
+  // Disabled flag — when set, the observer short-circuits and apply_highlighter
+  // clears existing badges instead of re-applying. Avoids a race where the
+  // observer fires mid-clear and re-inserts highlights.
+  if (window.__tormcp_disabled) {
+    document.querySelectorAll('.tormcp-highlight').forEach(el => el.classList.remove('tormcp-highlight'));
+    document.querySelectorAll('.tormcp-badge, .tormcp-tooltip').forEach(el => el.remove());
+    if (window.__tormcp_observer) { try { window.__tormcp_observer.disconnect(); } catch (e) {} }
+    window.__tormcp_observer = null;
+    return { count: 0, elements: [], disabled: true };
+  }
+
   function classify(el) {
     const tag = el.tagName;
     if (tag === 'A') return { kind: 'link', color: TYPE_COLORS.link };
@@ -183,13 +194,17 @@ HIGHLIGHTER_JS = r"""
   // Initial pass (defer to next tick for late DOM)
   const result = process();
 
-  // Re-process on DOM changes
+  // Re-process on DOM changes — but bail immediately if disabled mid-flight
   if (window.__tormcp_observer) {
     try { window.__tormcp_observer.disconnect(); } catch (e) {}
   }
   const observer = new MutationObserver(() => {
+    if (window.__tormcp_disabled) return;
     clearTimeout(window.__tormcp_debounce);
-    window.__tormcp_debounce = setTimeout(process, 250);
+    window.__tormcp_debounce = setTimeout(() => {
+      if (window.__tormcp_disabled) return;
+      process();
+    }, 250);
   });
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
   window.__tormcp_observer = observer;
