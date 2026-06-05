@@ -84,3 +84,27 @@ def find_tor_profile(tor_browser: Path) -> Optional[Path]:
             if child.is_dir() and child.name.startswith("profile"):
                 return child
     return None
+
+
+def find_tor_daemon(tor_browser: Path) -> Optional[Path]:
+    """Find the tor.exe (the Tor daemon) bundled with Tor Browser.
+
+    Typical path: <Tor Browser>/Browser/TorBrowser/Tor/tor.exe
+    """
+    parent = tor_browser.parent  # Browser/
+    candidates = [
+        parent / "TorBrowser" / "Tor" / "tor.exe",
+        parent / "TorBrowser" / "Tor" / "tor",
+        parent / "tor.exe",
+    ]
+    for c in candidates:
+        if c.exists():
+            return c
+
+    # Walk down looking for tor.exe
+    for path in parent.rglob("tor.exe"):
+        return path
+    for path in parent.rglob("tor"):
+        if path.is_file():
+            return path
+    return None

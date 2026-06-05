@@ -46,6 +46,8 @@ class TorMCPConfig:
     # Tor Browser
     tor_browser_path: Optional[Path] = None  # auto-detected
     tor_profile_dir: Optional[Path] = None   # auto-detected
+    tor_socks_port: int = 9150               # local tor daemon SOCKS port
+    tor_control_port: int = 9151
 
     # Behavior
     headless: bool = False  # ALWAYS visible so user can watch
