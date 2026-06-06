@@ -170,34 +170,33 @@ async def click(element_id: int, button: str = "left") -> str:
     """
     Click an interactable element by its ID (from the snapshot).
     After clicking, the page is auto-snapshotted so you get the new state.
+
+    Most clicks (SPA controls, dropdowns, buttons that don't trigger a full
+    navigation) do NOT wait for navigation. We give navigation a short
+    grace window (1.5s) — if it starts, we wait for it; if not, we move on
+    immediately. This avoids burning the full action timeout (15s) on every
+    non-navigating click.
     """
     b = await _get_browser()
+    selector = f'[data-tormcp-id="{element_id}"]'
     try:
-        async with b.page.expect_navigation(wait_until="domcontentloaded", timeout=b.config.action_timeout_ms):
-            await b.page.click(
-                f'[data-tormcp-id="{element_id}"]',
-                button=button,
-            )
-    except Exception as nav_exc:
-        # Non-navigation clicks (e.g. dropdowns, SPA tab switches) won't trigger
-        # expect_navigation. Fall back to a small wait + highlighter.
+        navigated = False
         try:
-            await b.page.wait_for_timeout(400)
+            async with b.page.expect_navigation(wait_until="domcontentloaded", timeout=1500):
+                await b.page.click(selector, button=button)
+            navigated = True
         except Exception:
+            # Not a navigation click — that's fine, just continue.
             pass
-        if "element" in str(nav_exc).lower() or "timeout" in str(nav_exc).lower():
-            # Try without expect_navigation — element may have been a SPA control
+        if not navigated:
+            # Already clicked inside the expect_navigation block; if we got here
+            # the click did not start a nav. Just give the SPA a tick to settle.
             try:
-                await b.page.click(
-                    f'[data-tormcp-id="{element_id}"]',
-                    button=button,
-                    timeout=b.config.action_timeout_ms,
-                )
-                await b.page.wait_for_timeout(400)
-            except Exception as e:
-                return _err(f"click on element {element_id} failed: {e}")
-        else:
-            return _err(f"click on element {element_id} failed: {nav_exc}")
+                await b.page.wait_for_timeout(250)
+            except Exception:
+                pass
+    except Exception as e:
+        return _err(f"click on element {element_id} failed: {e}")
     # Apply highlighter and snapshot
     try:
         count = await b.apply_highlighter()
@@ -210,21 +209,63 @@ async def click(element_id: int, button: str = "left") -> str:
 @mcp.tool()
 async def type_text(element_id: int, text: str, press_enter: bool = False, clear_first: bool = True) -> str:
     """
-    Type text into an input/textarea identified by its snapshot ID.
+    Type text into an input/textarea/contenteditable identified by its snapshot ID.
     Set press_enter=True to submit. clear_first=True wipes existing content first.
+
+    Detects contenteditable elements (used by modern chat UIs like ChatGPT, Perplexity,
+    Notion) and switches to a keyboard-based path: focus + Ctrl+A + Delete, then
+    keystroke-by-keystroke typing. This works for both plain contenteditable and
+    React/Vue controlled editors.
     """
     b = await _get_browser()
     selector = f'[data-tormcp-id="{element_id}"]'
     try:
-        if clear_first:
-            await b.page.fill(selector, "", timeout=b.config.action_timeout_ms)
-        await b.page.type(selector, text, timeout=b.config.action_timeout_ms)
+        is_ce = await b.page.evaluate(
+            f"""() => {{
+                const el = document.querySelector('{selector}');
+                if (!el) return false;
+                if (el.isContentEditable) return true;
+                const v = el.getAttribute('contenteditable');
+                return v === '' || v === 'true' || v === 'plaintext-only';
+            }}"""
+        )
+        if is_ce:
+            # Focus the contenteditable. Use focus() (not click) to avoid scroll
+            # jank and to work on elements that have 0 size when empty. Many
+            # SPAs attach input handlers on focus.
+            try:
+                await b.page.focus(selector, timeout=b.config.action_timeout_ms)
+            except Exception:
+                # Fall back to click if focus fails (some sites block programmatic focus)
+                try:
+                    await b.page.click(selector, force=True, timeout=b.config.action_timeout_ms)
+                except Exception:
+                    await b.page.evaluate(
+                        f"() => document.querySelector('{selector}')?.focus()"
+                    )
+            if clear_first:
+                # Select-all + delete works for both contenteditable and
+                # nested React controlled components.
+                await b.page.keyboard.press("ControlOrMeta+A")
+                await b.page.keyboard.press("Delete")
+            # Real keystrokes — React/Vue controlled inputs need this, not
+            # value/innerHTML assignment.
+            await b.page.keyboard.type(text, delay=5)
+        else:
+            if clear_first:
+                await b.page.fill(selector, "", timeout=b.config.action_timeout_ms)
+            await b.page.type(selector, text, timeout=b.config.action_timeout_ms)
         if press_enter:
             await b.page.keyboard.press("Enter")
     except Exception as e:
         return _err(f"type_text on element {element_id} failed: {e}")
     await b.page.wait_for_timeout(200)
-    return _ok({"typed_into": element_id, "text": text, "press_enter": press_enter})
+    return _ok({
+        "typed_into": element_id,
+        "text": text,
+        "press_enter": press_enter,
+        "contenteditable": bool(is_ce),
+    })
 
 
 @mcp.tool()
